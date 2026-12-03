@@ -95,7 +95,7 @@ footer { border-top: 1px solid var(--line); margin-top: 23px; padding: 13px 0 21
 }
 @media (max-width: 630px) {
   .shell { width: calc(100% - 26px); }
-  .masthead { min-height: 58px; }
+  .masthead { min-height: 58px; flex-wrap: wrap; padding-block: 8px; }
   .wordmark { font-size: .83rem; gap: 5px; }
   .station-mark { width: 23px; height: 23px; }
   .header-actions { gap: 8px; }
