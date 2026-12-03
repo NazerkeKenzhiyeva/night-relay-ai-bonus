@@ -1,137 +1,203 @@
-import React, { useState } from "react";
+﻿import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { band, getReception, transmissions } from "./transmissions.js";
-import Spectrum from "./Spectrum.jsx";
-import useReceiverAudio from "./useReceiverAudio.js";
+import { catchWindow, flightPosition, perfectWindow, rhythms, windows } from "./rhythms.js";
+import { useSound } from "./useSound.js";
 import "./styles.css";
 
-const saveKey = "night-relay-completed-v1";
+const initialGame = { phase: "idle", round: 0, perfect: 0 };
+const roundCount = rhythms.length;
 
-function readCompleted() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(saveKey));
-    return transmissions.filter(({ id }) => Array.isArray(saved) && saved.includes(id)).map(({ id }) => id);
-  } catch { return []; }
+function Street({ game, elapsed, encore, onPass }) {
+  const { phase, round } = game;
+  const active = phase === "flying";
+  const rhythm = rhythms[round];
+  let spark;
+  let onBeat = false;
+
+  if (active) {
+    const from = windows[round];
+    const to = windows[round + 1];
+    const ratio = flightPosition(rhythm.track, elapsed);
+    const x = from.x + (to.x - from.x) * ratio;
+    const y = from.y + (to.y - from.y) * ratio - Math.sin(Math.PI * ratio) * 7;
+    const surge = rhythm.beats?.some((beat) => elapsed >= beat && elapsed < beat + 105);
+    onBeat = Math.abs(elapsed - rhythm.track.at(-1)[0]) <= catchWindow;
+    spark = <span className={surge ? "spark surge" : "spark"} style={{ left: x + "%", top: y + "%" }} />;
+  }
+
+  return <div className="street" aria-hidden="true" data-state={phase} onClick={active ? onPass : undefined}>
+    <div className="stars" />
+    <div className="moon" />
+    <div className="skyline" />
+    {["a", "b", "c"].map((house) => <div key={house} className={"house house-" + house}><i className="door" /></div>)}
+    <div className="road" />
+    {windows.map(({ x, y, scene }, index) => {
+      const next = active && round + 1 === index;
+      const classes = [
+        "window",
+        index <= round && "lit",
+        index === round && phase === "between" && "newly-lit",
+        next && "next",
+        next && onBeat && "on-beat",
+        index === encore && "encore",
+      ].filter(Boolean).join(" ");
+      return <div key={scene} className={classes} style={{ "--x": x + "%", "--y": y + "%" }}>
+        <span className={"scene scene-" + scene} />
+      </div>;
+    })}
+    {spark}
+  </div>;
 }
 
-function persist(completed) {
-  try { localStorage.setItem(saveKey, JSON.stringify(completed)); } catch { /* The current shift still works. */ }
+function messageFor(game) {
+  if (game.phase === "flying") {
+    const rhythm = rhythms[game.round];
+    return [rhythm.title, rhythm.hint, "Pass spark"];
+  }
+  if (game.phase === "retry") {
+    return ["Try that pass again.", game.reason, "Retry pass"];
+  }
+  if (game.phase === "between") {
+    return [game.precise ? "Perfect pass!" : "Nice catch!", windows[game.round].moment, "Next pass"];
+  }
+  if (game.phase === "complete") {
+    return ["The street is awake.", game.perfect + " / " + roundCount + " perfect passes.", "Play again"];
+  }
+  return ["Ready to pass it?", "The first window is lit. Start to send the spark.", "Start relay"];
 }
 
 function App() {
-  const [completed, setCompleted] = useState(readCompleted);
-  const [channel, setChannel] = useState(() => transmissions.find(({ id }) => !completed.includes(id)) || transmissions[0]);
-  const [frequency, setFrequency] = useState(() => completed.includes(channel.id) ? channel.frequency : channel.start);
-  const [failedReply, setFailedReply] = useState(null);
-  const { strength, locked } = getReception(channel, frequency);
-  const audio = useReceiverAudio(strength, locked);
-  const solved = completed.includes(channel.id);
-  const allSolved = completed.length === transmissions.length;
+  const [game, setGame] = useState(initialGame);
+  const [elapsed, setElapsed] = useState(0);
+  const [encore, setEncore] = useState(-1);
+  const { enabled, play, toggle } = useSound();
 
-  function openChannel(next) {
-    if (next.id === channel.id) return;
-    setChannel(next);
-    setFrequency(completed.includes(next.id) ? next.frequency : next.start);
-    setFailedReply(null);
+  function launch(previous) {
+    const startedAt = performance.now() + 180;
+    setElapsed(0);
+    setGame({ ...previous, phase: "flying", startedAt });
   }
 
-  function tune(delta) {
-    setFrequency((previous) => Math.max(band.min, Math.min(band.max, Math.round((previous + delta) * 10) / 10)));
+  function pass() {
+    const duration = rhythms[game.round].track.at(-1)[0];
+    const difference = performance.now() - game.startedAt - duration;
+    if (Math.abs(difference) > catchWindow) {
+      setGame({
+        ...game,
+        phase: "retry",
+        reason: difference < 0 ? "A little early. Wait for the spark to reach the window."
+          : "A little late. Watch for the window to glow.",
+      });
+      return;
+    }
+
+    const round = game.round + 1;
+    const precise = Math.abs(difference) <= perfectWindow;
+    play(windows[round].note);
+    setGame({ round, precise, perfect: game.perfect + Number(precise), phase: round === roundCount ? "complete" : "between" });
   }
 
-  function dispatch(index) {
-    if (!locked || solved) return;
-    if (index !== channel.correct) { setFailedReply(index); return; }
-    const next = [...completed, channel.id];
-    setCompleted(next);
-    persist(next);
-    setFailedReply(null);
+  function interact() {
+    if (game.phase === "flying") {
+      pass();
+    } else if (game.phase === "idle" || game.phase === "complete") {
+      setEncore(-1);
+      play(windows[0].note);
+      launch(initialGame);
+    } else {
+      launch(game);
+    }
   }
 
   function restart() {
-    setCompleted([]);
-    persist([]);
-    setChannel(transmissions[0]);
-    setFrequency(transmissions[0].start);
-    setFailedReply(null);
+    setGame(initialGame);
+    setEncore(-1);
   }
 
-  return <div className="shell">
+  useEffect(() => {
+    if (game.phase !== "flying") return;
+    let animation;
+    const limit = rhythms[game.round].track.at(-1)[0] + catchWindow;
+    function tick(time) {
+      const next = time - game.startedAt;
+      if (next > limit) {
+        setGame((current) => current === game
+          ? { ...game, phase: "retry", reason: "A little late. Follow the spark all the way to the outlined window." }
+          : current);
+        return;
+      }
+      setElapsed(next);
+      animation = requestAnimationFrame(tick);
+    }
+    animation = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(animation);
+  }, [game]);
+
+  useEffect(() => {
+    if (game.phase !== "between") return;
+    const timer = setTimeout(() => {
+      const startedAt = performance.now() + 180;
+      setElapsed(0);
+      setGame((current) => current === game ? { ...game, phase: "flying", startedAt } : current);
+    }, 700);
+    return () => clearTimeout(timer);
+  }, [game]);
+
+  useEffect(() => {
+    if (game.phase !== "complete") return;
+    const timers = windows.flatMap(({ note }, index) => [
+      setTimeout(() => { setEncore(index); play(note); }, 420 + index * 270),
+      setTimeout(() => setEncore(-1), 650 + index * 270),
+    ]);
+    return () => timers.forEach(clearTimeout);
+  }, [game.phase, play]);
+
+  useEffect(() => {
+    function keyboard(event) {
+      if (event.code !== "Space" || !(event.target instanceof Element)) return;
+      if (event.target.closest(".reset, .sound")) return;
+      event.preventDefault();
+      if (!event.repeat) interact();
+    }
+    document.addEventListener("keydown", keyboard);
+    return () => document.removeEventListener("keydown", keyboard);
+  }, [game, play]);
+
+  const [title, detail, label] = messageFor(game);
+  const lit = game.round + 1;
+
+  return <main className="shell">
     <header className="masthead">
-      <a href="./" className="wordmark"><span className="station-mark" aria-hidden="true" /> <span>Tomorrow Radio</span></a>
-      <div className="header-actions">
-        <p className="counter"><span className="lamp" aria-hidden="true" /> {completed.length} / {transmissions.length} delivered</p>
-        <button type="button" className="sound" aria-pressed={audio.enabled} onClick={audio.toggle}>Sound {audio.enabled ? "on" : "off"}</button>
-      </div>
+      <span className="name"><b aria-hidden="true">✦</b> Night Relay</span>
+      <button className="sound" type="button" aria-pressed={enabled} onClick={() => toggle(windows[0].note)}>
+        Sound {enabled ? "on" : "off"}
+      </button>
     </header>
 
-    <main>
-      <section className="intro">
-        <div>
-          <h1>Night <em>Relay</em><span>.</span></h1>
-          <p>Four messages from tomorrow need a reply before sunrise.</p>
-        </div>
-        <p className="instructions">Sweep the dial for a strong signal. Read the transmission, then send the reply that fits its clues.</p>
-      </section>
+    <section className="intro" aria-labelledby="heading">
+      <h1 id="heading">Pass the <em>spark.</em></h1>
+      <p>Tap or press Space as the spark reaches the outlined window. Light up the street one beat at a time.</p>
+    </section>
 
-      <nav className="channels" aria-label="Incoming transmissions">
-        {transmissions.map((item) => <button key={item.id} type="button" aria-pressed={channel.id === item.id}
-          className={channel.id === item.id ? "channel active" : "channel"} onClick={() => openChannel(item)}>
-          <span className="channel-time">{item.time}</span><span>{item.title}</span>
-          {completed.includes(item.id) && <span className="delivered" aria-label="Delivered">✓</span>}
-        </button>)}
-      </nav>
+    <Street game={game} elapsed={elapsed} encore={encore} onPass={pass} />
 
-      <div className="console">
-        <section className="receiver" aria-labelledby="receiver-title">
-          <div className="module-title"><h2 id="receiver-title">Receiver</h2><span>FM · 88–108 MHz</span></div>
-          <div className={locked ? "display locked" : "display"}>
-            <div className="readout">
-              <div className="frequency">{frequency.toFixed(1)} <span>MHz</span></div>
-              <div className="strength"><span role="status">{locked ? "Signal locked" : "Signal strength"}</span><strong>{strength}%</strong></div>
-            </div>
-            <Spectrum strength={strength} locked={locked} />
-            <div className="display-caption"><span>−20</span><span>0 dB</span><span>+20</span></div>
-          </div>
-          <div className="tuning">
-            <button className="step" type="button" onClick={() => tune(-band.step)} disabled={frequency <= band.min} aria-label="Decrease frequency">−</button>
-            <div className="dial">
-              <label className="sr-only" htmlFor="frequency">Tuning frequency</label>
-              <input id="frequency" type="range" min={band.min} max={band.max} step={band.step} value={frequency}
-                aria-valuetext={frequency.toFixed(1) + " megahertz"} onChange={(event) => setFrequency(Number(event.target.value))} />
-              <div aria-hidden="true"><span>88</span><span>93</span><span>98</span><span>103</span><span>108</span></div>
-            </div>
-            <button className="step" type="button" onClick={() => tune(band.step)} disabled={frequency >= band.max} aria-label="Increase frequency">+</button>
-          </div>
-          <p className="receiver-note">{audio.error || "Use the slider to scan. Use + and − to fine-tune."}</p>
-          {locked && <a className="jump" href="#dispatch-title">Read the transmission ↓</a>}
-        </section>
-
-        <section className="dispatch" aria-labelledby="dispatch-title">
-          <div className="module-title"><h2 id="dispatch-title">Dispatch</h2><span>{channel.time} received</span></div>
-          <h3>{channel.title}</h3>
-          {locked || solved ? <>
-            <blockquote><cite>{channel.voice}</cite><p>{channel.message}</p></blockquote>
-            {solved ? <div className="outcome" role="status">
-              <strong>{allSolved ? "Shift complete" : "Reply delivered"}</strong><p>{channel.outcome}</p>
-              {allSolved ? <button className="next" onClick={restart}>Start a new shift</button>
-                : <button className="next" onClick={() => openChannel(transmissions.find(({ id }) => !completed.includes(id)))}>Next transmission →</button>}
-            </div> : <>
-              <p className="question">{channel.question}</p>
-              <div className="replies">{channel.replies.map((reply, index) => <button key={reply}
-                onClick={() => dispatch(index)} disabled={!locked || failedReply === index}>{reply}<span aria-hidden="true">↗</span></button>)}</div>
-              {failedReply !== null && <p className="mistake" role="status">That reply misses a clue. Read the message and try another.</p>}
-            </>}
-          </> : <div className="awaiting" role="status">
-            <span className="static" aria-hidden="true">···</span>
-            <p>Waiting for a clear signal.</p>
-            <span>Find the strongest point on the dial to open the message.</span>
-          </div>}
-        </section>
+    <div className="controls">
+      <div className="status" role="status">
+        <strong>{title}</strong>
+        <p>{detail}</p>
       </div>
-    </main>
-    <footer><p>Night Relay</p><p>{allSolved ? "All transmissions delivered." : "Your shift is saved on this device."}</p></footer>
-  </div>;
+      <div className="actions">
+        <button className="action" type="button" onClick={interact}>{label}</button>
+        {game.phase !== "idle" && <button className="reset" type="button" onClick={restart}>Restart</button>}
+      </div>
+    </div>
+    <div className="statusbar">
+      <span>{lit} / {windows.length} windows lit</span>
+      <span className="beats" aria-hidden="true">
+        {windows.map(({ scene }, index) => <i key={scene} className={index < lit ? "hit" : ""} />)}
+      </span>
+    </div>
+  </main>;
 }
 
 createRoot(document.getElementById("root")).render(<App />);
