@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import React, { useEffect, useRef } from "react";
 
 export default function Spectrum({ strength, locked }) {
   const canvas = useRef(null);
