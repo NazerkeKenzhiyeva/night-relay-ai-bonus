@@ -1,203 +1,201 @@
-﻿import React, { useEffect, useState } from "react";
+﻿import React, { useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { catchWindow, flightPosition, perfectWindow, rhythms, windows } from "./rhythms.js";
-import { useSound } from "./useSound.js";
+import { InspectDialog } from "./InspectDialog.jsx";
+import { branches, ending, freshGame, items, opening, rooms, speakers, zones } from "./kiosk.js";
 import "./styles.css";
 
-const initialGame = { phase: "idle", round: 0, perfect: 0 };
-const roundCount = rhythms.length;
-
-function Street({ game, elapsed, encore, onPass }) {
-  const { phase, round } = game;
-  const active = phase === "flying";
-  const rhythm = rhythms[round];
-  let spark;
-  let onBeat = false;
-
-  if (active) {
-    const from = windows[round];
-    const to = windows[round + 1];
-    const ratio = flightPosition(rhythm.track, elapsed);
-    const x = from.x + (to.x - from.x) * ratio;
-    const y = from.y + (to.y - from.y) * ratio - Math.sin(Math.PI * ratio) * 7;
-    const surge = rhythm.beats?.some((beat) => elapsed >= beat && elapsed < beat + 105);
-    onBeat = Math.abs(elapsed - rhythm.track.at(-1)[0]) <= catchWindow;
-    spark = <span className={surge ? "spark surge" : "spark"} style={{ left: x + "%", top: y + "%" }} />;
-  }
-
-  return <div className="street" aria-hidden="true" data-state={phase} onClick={active ? onPass : undefined}>
-    <div className="stars" />
-    <div className="moon" />
-    <div className="skyline" />
-    {["a", "b", "c"].map((house) => <div key={house} className={"house house-" + house}><i className="door" /></div>)}
-    <div className="road" />
-    {windows.map(({ x, y, scene }, index) => {
-      const next = active && round + 1 === index;
-      const classes = [
-        "window",
-        index <= round && "lit",
-        index === round && phase === "between" && "newly-lit",
-        next && "next",
-        next && onBeat && "on-beat",
-        index === encore && "encore",
-      ].filter(Boolean).join(" ");
-      return <div key={scene} className={classes} style={{ "--x": x + "%", "--y": y + "%" }}>
-        <span className={"scene scene-" + scene} />
-      </div>;
-    })}
-    {spark}
-  </div>;
+function Brand() {
+  return <span className="brand"><span className="mark" aria-hidden="true">✦</span>Night Relay</span>;
 }
 
-function messageFor(game) {
-  if (game.phase === "flying") {
-    const rhythm = rhythms[game.round];
-    return [rhythm.title, rhythm.hint, "Pass spark"];
-  }
-  if (game.phase === "retry") {
-    return ["Try that pass again.", game.reason, "Retry pass"];
-  }
-  if (game.phase === "between") {
-    return [game.precise ? "Perfect pass!" : "Nice catch!", windows[game.round].moment, "Next pass"];
-  }
-  if (game.phase === "complete") {
-    return ["The street is awake.", game.perfect + " / " + roundCount + " perfect passes.", "Play again"];
-  }
-  return ["Ready to pass it?", "The first window is lit. Start to send the spark.", "Start relay"];
+function Intro({ onStart, onHelp }) {
+  return <main className="shell intro-shell">
+    <header className="top">
+      <Brand />
+      <button className="reset" type="button" onClick={onHelp}>Как играть</button>
+    </header>
+    <section className="cover" aria-labelledby="cover-title">
+      <div className="cover-copy">
+        <h1 id="cover-title">Night <em>Relay</em></h1>
+        <p className="cover-subtitle">Посылка, которая не умеет молчать</p>
+        <p className="cover-story">До последнего трамвая пять минут. У тебя одна доставка, сломанный терминал и коробка, которая слишком много знает.</p>
+        <button type="button" className="start" onClick={onStart}>Начать смену <span aria-hidden="true">→</span></button>
+      </div>
+    </section>
+  </main>;
+}
+
+function objective({ inventory, lamps, stamped }) {
+  if (stamped) return "Талон готов. Следующая остановка — трамвай.";
+  if (!inventory.ticket) return "Задача: найди талон на последний трамвай.";
+  if (!lamps.every(Boolean)) return "Талон найден. Нужно включить терминал.";
+  if (!inventory.route) return "Терминал работает. Узнай номер маршрута по радио.";
+  return "Осталось собрать код из подсказок и напечатать талон.";
 }
 
 function App() {
-  const [game, setGame] = useState(initialGame);
-  const [elapsed, setElapsed] = useState(0);
-  const [encore, setEncore] = useState(-1);
-  const { enabled, play, toggle } = useSound();
+  const [entered, setEntered] = useState(false);
+  const [game, setGame] = useState(freshGame);
+  const [object, setObject] = useState(null);
+  const imageRef = useRef(null);
+  const dragStart = useRef(null);
+  const { branch, step, inventory, lamps, zone, stamped, shakes } = game;
+  const dialogue = stamped ? ending(branch) : branch ? branches[branch].beats : opening;
+  const beat = dialogue[step];
 
-  function launch(previous) {
-    const startedAt = performance.now() + 180;
-    setElapsed(0);
-    setGame({ ...previous, phase: "flying", startedAt });
+  function chooseZone(nextZone) {
+    setGame((previous) => ({ ...previous, zone: nextZone }));
   }
 
-  function pass() {
-    const duration = rhythms[game.round].track.at(-1)[0];
-    const difference = performance.now() - game.startedAt - duration;
-    if (Math.abs(difference) > catchWindow) {
-      setGame({
-        ...game,
-        phase: "retry",
-        reason: difference < 0 ? "A little early. Wait for the spark to reach the window."
-          : "A little late. Watch for the window to glow.",
-      });
-      return;
-    }
-
-    const round = game.round + 1;
-    const precise = Math.abs(difference) <= perfectWindow;
-    play(windows[round].note);
-    setGame({ round, precise, perfect: game.perfect + Number(precise), phase: round === roundCount ? "complete" : "between" });
+  function collect(name) {
+    setGame((previous) => ({ ...previous, inventory: { ...previous.inventory, [name]: items[name] } }));
   }
 
-  function interact() {
-    if (game.phase === "flying") {
-      pass();
-    } else if (game.phase === "idle" || game.phase === "complete") {
-      setEncore(-1);
-      play(windows[0].note);
-      launch(initialGame);
-    } else {
-      launch(game);
-    }
+  function inspect(name) {
+    if (name === "notebook") collect("notebook");
+    setObject(name);
+  }
+
+  function installFuse() {
+    setGame((previous) => {
+      const inventory = { ...previous.inventory };
+      delete inventory.fuse;
+      return { ...previous, installed: true, inventory };
+    });
+  }
+
+  function flipLamp(index) {
+    setGame((previous) => ({
+      ...previous,
+      lamps: previous.lamps.map((on, lamp) =>
+        lamp === index || lamp === (index + 1) % previous.lamps.length ? !on : on),
+    }));
+  }
+
+  function printTicket() {
+    setObject(null);
+    setGame((previous) => ({
+      ...previous,
+      stamped: true,
+      step: 0,
+      zone: "talk",
+      inventory: { ...previous.inventory, ticket: items.stamped },
+    }));
   }
 
   function restart() {
-    setGame(initialGame);
-    setEncore(-1);
+    dragStart.current = null;
+    setGame(freshGame());
+    setObject(null);
   }
 
-  useEffect(() => {
-    if (game.phase !== "flying") return;
-    let animation;
-    const limit = rhythms[game.round].track.at(-1)[0] + catchWindow;
-    function tick(time) {
-      const next = time - game.startedAt;
-      if (next > limit) {
-        setGame((current) => current === game
-          ? { ...game, phase: "retry", reason: "A little late. Follow the spark all the way to the outlined window." }
-          : current);
-        return;
-      }
-      setElapsed(next);
-      animation = requestAnimationFrame(tick);
+  function advance() {
+    if (step === dialogue.length - 1) {
+      if (stamped) restart();
+      else chooseZone("counter");
+      return;
     }
-    animation = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(animation);
-  }, [game]);
+    const next = dialogue[step + 1];
+    setGame((previous) => ({
+      ...previous,
+      step: step + 1,
+      inventory: next.reward && !stamped
+        ? { ...previous.inventory, conversation: { name: "Разговор у стойки", note: next.reward } }
+        : previous.inventory,
+    }));
+  }
 
-  useEffect(() => {
-    if (game.phase !== "between") return;
-    const timer = setTimeout(() => {
-      const startedAt = performance.now() + 180;
-      setElapsed(0);
-      setGame((current) => current === game ? { ...game, phase: "flying", startedAt } : current);
-    }, 700);
-    return () => clearTimeout(timer);
-  }, [game]);
+  function animateShake() {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    imageRef.current?.animate(
+      [{ transform: "translateX(0)" }, { transform: "scale(1.02) translateX(4px)" },
+        { transform: "scale(1.02) translateX(-4px)" }, { transform: "translateX(0)" }],
+      { duration: 300, easing: "ease-out" },
+    );
+  }
 
-  useEffect(() => {
-    if (game.phase !== "complete") return;
-    const timers = windows.flatMap(({ note }, index) => [
-      setTimeout(() => { setEncore(index); play(note); }, 420 + index * 270),
-      setTimeout(() => setEncore(-1), 650 + index * 270),
-    ]);
-    return () => timers.forEach(clearTimeout);
-  }, [game.phase, play]);
-
-  useEffect(() => {
-    function keyboard(event) {
-      if (event.code !== "Space" || !(event.target instanceof Element)) return;
-      if (event.target.closest(".reset, .sound")) return;
-      event.preventDefault();
-      if (!event.repeat) interact();
+  function gesture() {
+    if (beat.action === "peel") {
+      advance();
+    } else if (beat.action === "shake") {
+      animateShake();
+      if (shakes === 2) advance();
+      else setGame((previous) => ({ ...previous, shakes: previous.shakes + 1 }));
     }
-    document.addEventListener("keydown", keyboard);
-    return () => document.removeEventListener("keydown", keyboard);
-  }, [game, play]);
+  }
 
-  const [title, detail, label] = messageFor(game);
-  const lit = game.round + 1;
+  function startDrag(event) {
+    if (beat.action !== "peel") return;
+    dragStart.current = { x: event.clientX, y: event.clientY };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
 
-  return <main className="shell">
-    <header className="masthead">
-      <span className="name"><b aria-hidden="true">✦</b> Night Relay</span>
-      <button className="sound" type="button" aria-pressed={enabled} onClick={() => toggle(windows[0].note)}>
-        Sound {enabled ? "on" : "off"}
-      </button>
-    </header>
+  function moveDrag(event) {
+    const start = dragStart.current;
+    if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) <= 22) return;
+    dragStart.current = null;
+    gesture();
+  }
 
-    <section className="intro" aria-labelledby="heading">
-      <h1 id="heading">Pass the <em>spark.</em></h1>
-      <p>Tap or press Space as the spark reaches the outlined window. Light up the street one beat at a time.</p>
-    </section>
+  const cancelDrag = () => { dragStart.current = null; };
 
-    <Street game={game} elapsed={elapsed} encore={encore} onPass={pass} />
-
-    <div className="controls">
-      <div className="status" role="status">
-        <strong>{title}</strong>
-        <p>{detail}</p>
+  return <>
+    {entered ? <main className="shell">
+      <header className="top">
+        <button className="brand home" type="button" onClick={() => { restart(); setEntered(false); }} aria-label="На главную"><Brand /></button>
+        <div className="top-actions">
+          <button className="bag" type="button" onClick={() => inspect("bag")}>Сумка · {Object.keys(inventory).length}</button>
+          <button className="reset" type="button" onClick={restart}>Начать заново</button>
+        </div>
+      </header>
+      <div className="chapter"><h1>Ночной киоск</h1></div>
+      <div className="stage">
+        <nav className="zones" aria-label="Части киоска">
+          {Object.entries(zones).map(([key, label]) => <button key={key} type="button" data-zone={key}
+            aria-pressed={zone === key} onClick={() => chooseZone(key)}>{label}</button>)}
+        </nav>
+        <div className="art" data-zone={zone}>
+          <img ref={imageRef} src="/scenes/kiosk.png" width="1672" height="941"
+            alt="Мира и говорящая посылка у стойки ночного киоска. Смотритель Лев ждёт ответа." />
+        </div>
+        <section className="dialogue" aria-label={zones[zone]}>
+          <p className="case-status" role="status">{objective(game)}</p>
+          {zone === "talk" ? <>
+            <div className="speech" role="status">
+              <span className="portrait" data-speaker={beat.who} aria-hidden="true" />
+              <div><p className="speaker">{speakers[beat.who]}</p><p className="line">{beat.text}</p></div>
+            </div>
+            {beat.choices ? <div className="options" aria-label="Выбери действие">
+              {Object.entries(branches).map(([key, { label }]) => <button key={key} className="option" type="button" data-branch={key}
+                onClick={() => setGame((previous) => ({ ...previous, branch: key, step: 0 }))}>{label}</button>)}
+            </div> : beat.action ? <div className="gesture">
+              <p>{beat.action === "peel" ? "Потяни за уголок наклейки или нажми на неё."
+                : "Три раза встряхни коробку, чтобы она выдала подсказку."}</p>
+              <button type="button" data-mode={beat.action} onClick={gesture}
+                onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={cancelDrag} onPointerCancel={cancelDrag}
+                onLostPointerCapture={cancelDrag}>
+                {beat.action === "peel" ? "Отклеить уголок ↗" : "Потрясти · " + shakes + " / 3"}
+              </button>
+            </div> : <>
+              {beat.reward && <p className="reward">{beat.reward}</p>}
+              <button type="button" className="next" onClick={advance}>
+                {beat.reward ? (stamped ? "Сыграть ещё раз ↺" : "К прилавку →") : "Дальше →"}
+              </button>
+            </>}
+          </> : <div className="area">
+            <p className="line">{rooms[zone].text}</p>
+            <div className="options">
+              {rooms[zone].objects.map(([key, label, detail]) => <button key={key} type="button" className="option" data-open={key}
+                onClick={() => inspect(key)}>{label}<small>{detail}</small></button>)}
+            </div>
+          </div>}
+        </section>
       </div>
-      <div className="actions">
-        <button className="action" type="button" onClick={interact}>{label}</button>
-        {game.phase !== "idle" && <button className="reset" type="button" onClick={restart}>Restart</button>}
-      </div>
-    </div>
-    <div className="statusbar">
-      <span>{lit} / {windows.length} windows lit</span>
-      <span className="beats" aria-hidden="true">
-        {windows.map(({ scene }, index) => <i key={scene} className={index < lit ? "hit" : ""} />)}
-      </span>
-    </div>
-  </main>;
+    </main> : <Intro onStart={() => setEntered(true)} onHelp={() => inspect("help")} />}
+
+    {object && <InspectDialog key={object} object={object} game={game} onClose={() => setObject(null)}
+      onCollect={collect} onInstall={installFuse} onSwitch={flipLamp} onStamp={printTicket} />}
+  </>;
 }
 
 createRoot(document.getElementById("root")).render(<App />);

@@ -2,9 +2,9 @@
 
 [Play Night Relay](https://night-relay-nazerke.vercel.app/)
 
-Night Relay is a short React rhythm game. Pass a spark along a sleeping street by tapping or pressing Space as it reaches the outlined window. Each success reveals a scene behind the glass and changes the timing of the next pass.
+Night Relay is a short React adventure set at a night kiosk. Courier Mira and a talking parcel need a ticket for the last tram. Choose how to question the box, explore the counter and storeroom, find a fuse, restore the power, tune the radio and combine the clues to print the ticket. The box remembers the player's first choice and reacts to it at the end.
 
-The four passes include a steady glide, a delayed jump, a double pulse and a sequence of short beats. A miss can be retried from the same window. At the end, the game shows a perfect-pass score and plays a melody across all five windows. Sound is optional and every timing cue is also visual.
+The illustrated title screen opens before the game. All puzzles and dialogue work with pointer, touch or keyboard. The app runs without API keys or a backend.
 
 ## Run locally
 
@@ -15,7 +15,7 @@ npm install
 npm run dev
 ```
 
-Run `npm run build` for the production bundle or `npm run preview` to serve it locally. The app uses React, Vite and Web Audio and needs no API keys. The Big Shoulders and Inter Tight fonts are included under their SIL Open Font Licenses.
+Run `npm run build` for the production bundle or `npm run preview` to serve it locally. The kiosk illustration was generated with ImageGen. Big Shoulders and Inter Tight are included under their SIL Open Font Licenses.
 
 ## Exact prompt submitted to Codex
 
@@ -56,3 +56,12 @@ The approved follow-up refined the interaction before implementation:
 > давай так и сделаем
 
 > шрифт измени пж сразу уже делая проект  . все прекрасно делай готовое задание
+## Kiosk redesign prompts
+
+> нет вообще фигня давай что то такое с персонажами и что б снизу они какой то текст говорили хз когда проходишь какой то этап фичи прикольные напиши что хочешь сделать и после моего утвержления сделаем
+
+> давай сделай мокап
+
+> нет оставь ночной киоск просто развей игру и не просто диалог и картинга а еще добавь интерактивы и какие то еще окна всплываюище или переключение что то такоеее
+
+> давай делай тогда итоговую бонуску но только добавь еще симпатичное вступление страницу когда ток на сайт заходишь
